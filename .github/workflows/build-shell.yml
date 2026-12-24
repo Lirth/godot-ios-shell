@@ -60,7 +60,9 @@ jobs:
       - name: Build native IOSBridge.framework (GDExtension)
         run: |
           set -e
-          python3 -m pip install --upgrade scons
+          python3 -m venv /tmp/scons-venv
+          /tmp/scons-venv/bin/pip install --upgrade scons
+          export PATH="/tmp/scons-venv/bin:$PATH"
           GODOT_BIN="/tmp/godot/Godot.app/Contents/MacOS/Godot"
 
           mkdir -p native/api
