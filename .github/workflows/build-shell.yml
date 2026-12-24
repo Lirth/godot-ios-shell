@@ -1,0 +1,78 @@
+name: Build Godot 4.7.2 iOS Shell
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  GODOT_VERSION: 4.7.2
+
+jobs:
+  build-shell:
+    name: Build empty Godot iOS shell (arm64, unsigned)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Godot editor and iOS template
+        run: |
+          set -e
+          mkdir -p "$HOME/Library/Application Support/Godot/export_templates/${GODOT_VERSION}.stable" /tmp/godot
+          curl -fsSL -o /tmp/godot/editor.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_macos.universal.zip"
+          unzip -q /tmp/godot/editor.zip -d /tmp/godot/
+          GODOT_BIN="/tmp/godot/Godot.app/Contents/MacOS/Godot"
+          "$GODOT_BIN" --version
+
+          curl -fsSL -o /tmp/godot/templates.tpz "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          unzip -q -j /tmp/godot/templates.tpz "templates/ios.zip" "templates/version.txt" -d "$HOME/Library/Application Support/Godot/export_templates/${GODOT_VERSION}.stable/"
+          rm -f /tmp/godot/templates.tpz /tmp/godot/editor.zip
+          ls -lh "$HOME/Library/Application Support/Godot/export_templates/${GODOT_VERSION}.stable/"
+
+      - name: Export Xcode project
+        run: |
+          set -e
+          mkdir -p build
+          /tmp/godot/Godot.app/Contents/MacOS/Godot --headless --path "$PWD" --export-release "iOS" "$PWD/build/GodotShell.xcodeproj"
+          ls -la build/
+
+      - name: Build unsigned arm64 .app
+        run: |
+          set -e
+          xcodebuild \
+            -project build/GodotShell.xcodeproj \
+            -scheme GodotShell \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            build
+          ls -la build/dd/Build/Products/Release-iphoneos/
+
+      - name: Package shell tarball
+        run: |
+          set -e
+          cd build/dd/Build/Products/Release-iphoneos
+          tar -czf "$GITHUB_WORKSPACE/godot-${GODOT_VERSION}-ios-shell.tar.gz" GodotShell.app
+          ls -lh "$GITHUB_WORKSPACE/godot-${GODOT_VERSION}-ios-shell.tar.gz"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: godot-ios-shell
+          path: godot-${{ env.GODOT_VERSION }}-ios-shell.tar.gz
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v${GODOT_VERSION}"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Godot ${GODOT_VERSION} iOS Shell" --notes "Empty unsigned arm64 Godot ${GODOT_VERSION} iOS shell (no private game code)."
+          gh release upload "$TAG" "godot-${GODOT_VERSION}-ios-shell.tar.gz" --clobber
