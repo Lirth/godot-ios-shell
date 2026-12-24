@@ -13,49 +13,29 @@ env:
 
 jobs:
   build-shell:
-    name: Build Godot iOS shell + IOSBridge (arm64, unsigned)
+    name: Build IOSBridge.framework and bundle into GodotShell.app
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download Godot editor and iOS template
+      - name: Download Godot editor (for GDExtension API dump)
         run: |
           set -e
-          mkdir -p "$HOME/Library/Application Support/Godot/export_templates/${GODOT_VERSION}.stable" /tmp/godot
+          mkdir -p /tmp/godot
           curl -fsSL -o /tmp/godot/editor.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_macos.universal.zip"
           unzip -q /tmp/godot/editor.zip -d /tmp/godot/
-          GODOT_BIN="/tmp/godot/Godot.app/Contents/MacOS/Godot"
-          "$GODOT_BIN" --version
+          rm -f /tmp/godot/editor.zip
+          /tmp/godot/Godot.app/Contents/MacOS/Godot --version
 
-          curl -fsSL -o /tmp/godot/templates.tpz "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
-          unzip -q -j /tmp/godot/templates.tpz "templates/ios.zip" "templates/version.txt" -d "$HOME/Library/Application Support/Godot/export_templates/${GODOT_VERSION}.stable/"
-          rm -f /tmp/godot/templates.tpz /tmp/godot/editor.zip
-          ls -lh "$HOME/Library/Application Support/Godot/export_templates/${GODOT_VERSION}.stable/"
-
-      - name: Export Xcode project
+      - name: Download existing clean GodotShell.app from release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -e
-          mkdir -p build
-          /tmp/godot/Godot.app/Contents/MacOS/Godot --headless --path "$PWD" --export-release "iOS" "$PWD/build/GodotShell.xcodeproj"
-          ls -la build/
-
-      - name: Build unsigned arm64 .app
-        run: |
-          set -e
-          xcodebuild \
-            -project build/GodotShell.xcodeproj \
-            -scheme GodotShell \
-            -configuration Release \
-            -sdk iphoneos \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath build/dd \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            DEVELOPMENT_TEAM="" \
-            PROVISIONING_PROFILE_SPECIFIER="" \
-            build
-          ls -la build/dd/Build/Products/Release-iphoneos/
+          mkdir -p build/app
+          gh release download "v${GODOT_VERSION}" --pattern "godot-${GODOT_VERSION}-ios-shell.tar.gz" --dir build/
+          tar -xzf "build/godot-${GODOT_VERSION}-ios-shell.tar.gz" -C build/app/
+          ls -la build/app/GodotShell.app/
 
       - name: Build native IOSBridge.framework (GDExtension)
         run: |
@@ -82,7 +62,7 @@ jobs:
       - name: Embed IOSBridge.framework and usage descriptions
         run: |
           set -e
-          APP="build/dd/Build/Products/Release-iphoneos/GodotShell.app"
+          APP="build/app/GodotShell.app"
           FW_DIR="$APP/Frameworks/IOSBridge.framework"
           mkdir -p "$FW_DIR"
 
@@ -138,22 +118,21 @@ jobs:
           print("Updated Info.plist privacy keys.")
           PY
 
-      - name: Package shell tarball
+      - name: Package shell tarball with IOSBridge
         run: |
           set -e
-          cd build/dd/Build/Products/Release-iphoneos
-          tar -czf "$GITHUB_WORKSPACE/godot-${GODOT_VERSION}-ios-shell.tar.gz" GodotShell.app
-          ls -lh "$GITHUB_WORKSPACE/godot-${GODOT_VERSION}-ios-shell.tar.gz"
+          cd build/app
+          tar -czf "$GITHUB_WORKSPACE/godot-${GODOT_VERSION}-ios-shell-bridge.tar.gz" GodotShell.app
+          ls -lh "$GITHUB_WORKSPACE/godot-${GODOT_VERSION}-ios-shell-bridge.tar.gz"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: godot-ios-shell
-          path: godot-${{ env.GODOT_VERSION }}-ios-shell.tar.gz
+          name: godot-ios-shell-bridge
+          path: godot-${{ env.GODOT_VERSION }}-ios-shell-bridge.tar.gz
 
-      - name: Publish release
+      - name: Publish release asset
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="v${GODOT_VERSION}"
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Godot ${GODOT_VERSION} iOS Shell" --notes "Empty unsigned arm64 Godot ${GODOT_VERSION} iOS shell with IOSBridge native plugin (no private game code)."
-          gh release upload "$TAG" "godot-${GODOT_VERSION}-ios-shell.tar.gz" --clobber
+          gh release upload "$TAG" "godot-${GODOT_VERSION}-ios-shell-bridge.tar.gz" --clobber
