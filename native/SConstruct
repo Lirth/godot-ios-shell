@@ -1,0 +1,38 @@
+#!/usr/bin/env python
+import os
+import sys
+
+env = SConscript("godot-cpp/SConstruct")
+
+env.Append(CPPPATH=["src/"])
+env.Append(CXXFLAGS=["-std=c++17"])
+env.Append(OBJCXXFLAGS=["-fobjc-arc", "-std=c++17"])
+
+if env["platform"] == "ios":
+    env.Append(LINKFLAGS=[
+        "-framework", "UIKit",
+        "-framework", "Foundation",
+        "-framework", "AVFoundation",
+        "-framework", "CoreBluetooth",
+        "-framework", "LocalAuthentication",
+        "-framework", "PhotosUI",
+        "-framework", "Security",
+        "-framework", "UserNotifications",
+    ])
+
+sources = [
+    "src/register_types.cpp",
+    "src/ios_bridge.mm",
+]
+
+os.makedirs("bin", exist_ok=True)
+lib_name = "libios_bridge.{}.{}.{}".format(
+    env["platform"], env["target"], env["arch"]
+)
+
+library = env.SharedLibrary(
+    "bin/{}".format(lib_name),
+    source=sources,
+)
+
+Default(library)

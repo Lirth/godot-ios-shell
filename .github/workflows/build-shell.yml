@@ -13,7 +13,7 @@ env:
 
 jobs:
   build-shell:
-    name: Build empty Godot iOS shell (arm64, unsigned)
+    name: Build Godot iOS shell + IOSBridge (arm64, unsigned)
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -57,6 +57,85 @@ jobs:
             build
           ls -la build/dd/Build/Products/Release-iphoneos/
 
+      - name: Build native IOSBridge.framework (GDExtension)
+        run: |
+          set -e
+          python3 -m pip install --upgrade scons
+          GODOT_BIN="/tmp/godot/Godot.app/Contents/MacOS/Godot"
+
+          mkdir -p native/api
+          (cd native/api && "$GODOT_BIN" --headless --dump-extension-api --dump-gdextension-interface)
+          ls -lh native/api/
+
+          git clone --depth 1 https://github.com/godotengine/godot-cpp.git native/godot-cpp
+          cd native
+          scons -j"$(sysctl -n hw.ncpu)" \
+            platform=ios \
+            target=template_release \
+            arch=arm64 \
+            custom_api_file=api/extension_api.json \
+            ios_min_version=14.0
+          ls -lh bin/
+
+      - name: Embed IOSBridge.framework and usage descriptions
+        run: |
+          set -e
+          APP="build/dd/Build/Products/Release-iphoneos/GodotShell.app"
+          FW_DIR="$APP/Frameworks/IOSBridge.framework"
+          mkdir -p "$FW_DIR"
+
+          DYLIB=$(ls native/bin/libios_bridge.ios.template_release.arm64*.dylib | head -n 1)
+          echo "Embedding $DYLIB"
+          cp -f "$DYLIB" "$FW_DIR/IOSBridge"
+          install_name_tool -id "@rpath/IOSBridge.framework/IOSBridge" "$FW_DIR/IOSBridge"
+
+          cat > "$FW_DIR/Info.plist" << 'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleExecutable</key>
+            <string>IOSBridge</string>
+            <key>CFBundleIdentifier</key>
+            <string>dev.lirth.iosbridge</string>
+            <key>CFBundleInfoDictionaryVersion</key>
+            <string>6.0</string>
+            <key>CFBundleName</key>
+            <string>IOSBridge</string>
+            <key>CFBundlePackageType</key>
+            <string>FMWK</string>
+            <key>CFBundleShortVersionString</key>
+            <string>1.0.0</string>
+            <key>CFBundleVersion</key>
+            <string>1</string>
+            <key>MinimumOSVersion</key>
+            <string>14.0</string>
+          </dict>
+          </plist>
+          PLIST
+
+          # Ensure @executable_path/Frameworks rpath exists on GodotShell
+          if ! otool -l "$APP/GodotShell" | grep -q "@executable_path/Frameworks"; then
+            install_name_tool -add_rpath "@executable_path/Frameworks" "$APP/GodotShell"
+          fi
+          otool -l "$APP/GodotShell" | grep -A 2 LC_RPATH || true
+
+          # Inject iOS privacy usage descriptions into GodotShell Info.plist
+          python3 - "$APP/Info.plist" << 'PY'
+          import plistlib, sys
+          path = sys.argv[1]
+          with open(path, "rb") as f:
+              p = plistlib.load(f)
+          p["NSFaceIDUsageDescription"] = "Authenticate with Face ID / Touch ID"
+          p["NSCameraUsageDescription"] = "Take photos inside the app"
+          p["NSPhotoLibraryUsageDescription"] = "Choose photos from your library"
+          p["NSBluetoothAlwaysUsageDescription"] = "Connect to nearby Bluetooth devices"
+          p["NSBluetoothPeripheralUsageDescription"] = "Communicate with nearby Bluetooth devices"
+          with open(path, "wb") as f:
+              plistlib.dump(p, f)
+          print("Updated Info.plist privacy keys.")
+          PY
+
       - name: Package shell tarball
         run: |
           set -e
@@ -74,5 +153,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="v${GODOT_VERSION}"
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Godot ${GODOT_VERSION} iOS Shell" --notes "Empty unsigned arm64 Godot ${GODOT_VERSION} iOS shell (no private game code)."
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Godot ${GODOT_VERSION} iOS Shell" --notes "Empty unsigned arm64 Godot ${GODOT_VERSION} iOS shell with IOSBridge native plugin (no private game code)."
           gh release upload "$TAG" "godot-${GODOT_VERSION}-ios-shell.tar.gz" --clobber
